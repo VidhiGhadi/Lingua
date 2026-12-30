@@ -112,9 +112,11 @@ def load_translation_model(model_name):
     )
 
     model = MarianMTModel.from_pretrained(
-        model_name
+        model_name,
+        use_safetensors=False
     )
 
+    model.to("cpu")
     model.eval()
 
     return tokenizer, model
