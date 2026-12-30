@@ -1,11 +1,10 @@
 import streamlit as st
 import fitz
 import pytesseract
-import time
-import random
+import argostranslate.package
+import argostranslate.translate
 
 from PIL import Image
-from deep_translator import GoogleTranslator
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -29,149 +28,229 @@ st.set_page_config(
     layout="wide"
 )
 
-st.title("🌍 Lingua - Universal Document Translator")
+st.title("🌍 Lingua - Document Translator")
 
 st.write(
-    "Upload scanned or non-English PDF documents "
-    "and download their English translations."
+    "Translate scanned and non-English PDFs "
+    "into English using offline AI translation."
 )
 
 
 # ==========================================
-# OCR LANGUAGES
+# SUPPORTED OCR LANGUAGES
 # ==========================================
 
-OCR_LANGUAGES = (
-    "eng+jpn+chi_sim+chi_tra+kor+heb+vie+"
-    "fra+deu+spa+ita+por+nld+rus+pol+ukr+"
-    "ces+slk+hun+ron+bul+ell+swe+dan+nor+fin+tur"
-)
+LANGUAGES = {
+    "Japanese": ("jpn", "ja"),
+    "Chinese Simplified": ("chi_sim", "zh"),
+    "Chinese Traditional": ("chi_tra", "zh"),
+    "Korean": ("kor", "ko"),
+    "Hebrew": ("heb", "he"),
+    "Vietnamese": ("vie", "vi"),
+    "French": ("fra", "fr"),
+    "German": ("deu", "de"),
+    "Spanish": ("spa", "es"),
+    "Italian": ("ita", "it"),
+    "Portuguese": ("por", "pt"),
+    "Dutch": ("nld", "nl"),
+    "Russian": ("rus", "ru"),
+    "Polish": ("pol", "pl"),
+    "Ukrainian": ("ukr", "uk"),
+    "Czech": ("ces", "cs"),
+    "Slovak": ("slk", "sk"),
+    "Hungarian": ("hun", "hu"),
+    "Romanian": ("ron", "ro"),
+    "Bulgarian": ("bul", "bg"),
+    "Greek": ("ell", "el"),
+    "Swedish": ("swe", "sv"),
+    "Danish": ("dan", "da"),
+    "Norwegian": ("nor", "no"),
+    "Finnish": ("fin", "fi"),
+    "Turkish": ("tur", "tr"),
+    "English": ("eng", "en")
+}
 
 
 # ==========================================
-# FILE UPLOAD
+# DOCUMENT UPLOAD
 # ==========================================
 
 uploaded_file = st.file_uploader(
-    "📂 Upload your PDF document",
+    "Upload your PDF",
     type=["pdf"]
+)
+
+selected_language = st.selectbox(
+    "Select document language",
+    list(LANGUAGES.keys())
+)
+
+ocr_code, translation_code = LANGUAGES[
+    selected_language
+]
+
+ocr_mode = st.selectbox(
+    "Text extraction mode",
+    [
+        "Automatic",
+        "Force OCR",
+        "Text only"
+    ]
 )
 
 
 # ==========================================
-# TRANSLATION FUNCTION
+# INSTALL TRANSLATION MODEL
 # ==========================================
 
-def translate_text(text, translator):
+@st.cache_resource(show_spinner=False)
+def get_translation_model(source_code):
 
-    translated_text = ""
+    if source_code == "en":
+        return None
 
-    chunks = [
-        text[i:i + 3000]
-        for i in range(0, len(text), 3000)
-    ]
+    installed = (
+        argostranslate.translate.get_installed_languages()
+    )
 
-    for chunk in chunks:
+    source = next(
+        (lang for lang in installed if lang.code == source_code),
+        None
+    )
 
-        max_retries = 5
-        translated = False
+    english = next(
+        (lang for lang in installed if lang.code == "en"),
+        None
+    )
 
-        for attempt in range(max_retries):
+    if source and english:
+        try:
+            return source.get_translation(english)
+        except Exception:
+            pass
 
-            try:
+    argostranslate.package.update_package_index()
 
-                result = translator.translate(chunk)
+    available = (
+        argostranslate.package.get_available_packages()
+    )
 
-                translated_text += (
-                    result or ""
-                ) + "\n"
+    package = next(
+        (
+            item for item in available
+            if item.from_code == source_code
+            and item.to_code == "en"
+        ),
+        None
+    )
 
-                translated = True
+    if package is None:
+        raise ValueError(
+            f"No direct English translation model "
+            f"is available for {selected_language}. "
+            "Please choose another supported language."
+        )
 
-                # Pause between translation requests
-                time.sleep(2)
+    download_path = package.download()
 
-                break
+    argostranslate.package.install_from_path(
+        download_path
+    )
 
-            except Exception as error:
+    installed = (
+        argostranslate.translate.get_installed_languages()
+    )
 
-                error_message = str(error).lower()
+    source = next(
+        lang for lang in installed
+        if lang.code == source_code
+    )
 
-                if (
-                    "too many requests" in error_message
-                    or "429" in error_message
-                    or "server error" in error_message
-                ):
+    english = next(
+        lang for lang in installed
+        if lang.code == "en"
+    )
 
-                    wait_time = min(
-                        10 * (2 ** attempt)
-                        + random.uniform(0, 3),
-                        120
-                    )
-
-                    st.warning(
-                        f"Translation temporarily limited. "
-                        f"Retrying in {wait_time:.0f} seconds..."
-                    )
-
-                    time.sleep(wait_time)
-
-                else:
-
-                    raise error
-
-        if not translated:
-
-            raise RuntimeError(
-                "Translation service is unavailable "
-                "after multiple retries."
-            )
-
-    return translated_text
+    return source.get_translation(english)
 
 
 # ==========================================
 # OCR FUNCTION
 # ==========================================
 
-def extract_text_from_page(page):
+def extract_text(page, language, mode):
 
-    text = page.get_text("text")
+    if mode != "Force OCR":
 
-    # OCR for scanned pages
-    if len(text.strip()) < 30:
+        text = page.get_text("text")
 
-        pix = page.get_pixmap(
-            matrix=fitz.Matrix(2, 2),
-            colorspace=fitz.csRGB,
-            alpha=False
-        )
+        if mode == "Text only":
+            return text
 
-        image = Image.frombytes(
-            "RGB",
-            (pix.width, pix.height),
-            pix.samples
-        )
+        if len(text.strip()) >= 30:
+            return text
 
-        text = pytesseract.image_to_string(
-            image,
-            lang=OCR_LANGUAGES
-        )
+    pix = page.get_pixmap(
+        matrix=fitz.Matrix(2, 2),
+        colorspace=fitz.csRGB,
+        alpha=False
+    )
+
+    image = Image.frombytes(
+        "RGB",
+        (pix.width, pix.height),
+        pix.samples
+    )
+
+    text = pytesseract.image_to_string(
+        image,
+        lang=language
+    )
 
     return text
 
 
 # ==========================================
-# ENGLISH PDF GENERATION
+# TRANSLATION FUNCTION
 # ==========================================
 
-def generate_english_pdf(translated_pages):
+def translate_text(text, model):
 
-    pdf_buffer = BytesIO()
+    if not text.strip():
+        return ""
 
-    pdf = SimpleDocTemplate(
-        pdf_buffer
-    )
+    if model is None:
+        return text
+
+    chunks = []
+
+    for start in range(0, len(text), 1000):
+        chunks.append(
+            text[start:start + 1000]
+        )
+
+    translated_chunks = []
+
+    for chunk in chunks:
+
+        if chunk.strip():
+
+            result = model.translate(chunk)
+
+            translated_chunks.append(result)
+
+    return "\n".join(translated_chunks)
+
+
+# ==========================================
+# PDF GENERATION
+# ==========================================
+
+def generate_pdf(translated_pages):
+
+    buffer = BytesIO()
+
+    pdf = SimpleDocTemplate(buffer)
 
     styles = getSampleStyleSheet()
 
@@ -179,19 +258,29 @@ def generate_english_pdf(translated_pages):
 
     for index, page_text in enumerate(translated_pages):
 
+        story.append(
+            Paragraph(
+                f"Original Page {index + 1}",
+                styles["Heading3"]
+            )
+        )
+
+        story.append(Spacer(1, 10))
+
         if page_text.strip():
 
-            safe_text = escape(page_text).replace(
-                "\n",
-                "<br/>"
-            )
+            for paragraph in page_text.split("\n"):
 
-            story.append(
-                Paragraph(
-                    safe_text,
-                    styles["Normal"]
-                )
-            )
+                if paragraph.strip():
+
+                    story.append(
+                        Paragraph(
+                            escape(paragraph),
+                            styles["Normal"]
+                        )
+                    )
+
+                    story.append(Spacer(1, 8))
 
         else:
 
@@ -202,39 +291,38 @@ def generate_english_pdf(translated_pages):
                 )
             )
 
-        story.append(
-            Spacer(1, 12)
-        )
-
         if index < len(translated_pages) - 1:
-
-            story.append(
-                PageBreak()
-            )
+            story.append(PageBreak())
 
     pdf.build(story)
 
-    pdf_buffer.seek(0)
+    buffer.seek(0)
 
-    return pdf_buffer
+    return buffer.getvalue()
 
 
 # ==========================================
-# MAIN TRANSLATION PROCESS
+# MAIN PROCESS
 # ==========================================
 
 if uploaded_file is not None:
 
-    st.success(
-        "✅ File uploaded successfully!"
-    )
+    st.success("PDF uploaded successfully!")
 
     if st.button(
-        "🚀 Translate to English",
+        "Translate to English",
         type="primary"
     ):
 
         try:
+
+            with st.spinner(
+                "Loading translation model..."
+            ):
+
+                model = get_translation_model(
+                    translation_code
+                )
 
             document = fitz.open(
                 stream=uploaded_file.getvalue(),
@@ -243,13 +331,11 @@ if uploaded_file is not None:
 
             total_pages = len(document)
 
-            st.info(
-                f"📄 Total pages detected: {total_pages}"
-            )
+            if total_pages == 0:
+                raise ValueError("The PDF is empty.")
 
-            translator = GoogleTranslator(
-                source="auto",
-                target="en"
+            st.info(
+                f"Total pages: {total_pages}"
             )
 
             translated_pages = []
@@ -258,64 +344,68 @@ if uploaded_file is not None:
 
             status = st.empty()
 
-            for page_number, page in enumerate(document):
+            try:
 
-                status.write(
-                    f"Processing page "
-                    f"{page_number + 1} of {total_pages}"
-                )
+                for page_number in range(total_pages):
 
-                # Extract text or perform OCR
-                text = extract_text_from_page(page)
-
-                # Translate extracted text
-                if text.strip():
-
-                    translated_text = translate_text(
-                        text,
-                        translator
+                    page = document.load_page(
+                        page_number
                     )
 
-                else:
+                    status.write(
+                        f"Processing page "
+                        f"{page_number + 1} "
+                        f"of {total_pages}"
+                    )
 
-                    translated_text = ""
+                    text = extract_text(
+                        page,
+                        ocr_code,
+                        ocr_mode
+                    )
 
-                translated_pages.append(
-                    translated_text
-                )
+                    translated = translate_text(
+                        text,
+                        model
+                    )
 
-                progress.progress(
-                    (page_number + 1) / total_pages
-                )
+                    translated_pages.append(
+                        translated
+                    )
 
-            document.close()
+                    progress.progress(
+                        (page_number + 1) / total_pages
+                    )
 
-            status.success(
-                "✅ All pages processed!"
-            )
+            finally:
+                document.close()
 
-            # Generate English PDF
-            english_pdf = generate_english_pdf(
+            english_pdf = generate_pdf(
                 translated_pages
             )
 
-            st.success(
-                "🎉 English PDF generated successfully!"
+            st.session_state["english_pdf"] = (
+                english_pdf
             )
 
-            # Download translated PDF
-            st.download_button(
-                label="📥 Download English PDF",
-                data=english_pdf.getvalue(),
-                file_name="translated_english.pdf",
-                mime="application/pdf"
+            st.success(
+                "Translation completed successfully!"
             )
 
         except Exception as error:
 
             st.error(
-                f"❌ Translation failed: {error}"
+                f"Translation failed: {error}"
             )
+
+    if "english_pdf" in st.session_state:
+
+        st.download_button(
+            label="Download English PDF",
+            data=st.session_state["english_pdf"],
+            file_name="lingua_english.pdf",
+            mime="application/pdf"
+        )
 
 
 # ==========================================
@@ -325,5 +415,5 @@ if uploaded_file is not None:
 st.divider()
 
 st.caption(
-    "Lingua | Multilingual PDF Translation"
+    "Lingua | Offline AI Document Translation"
 )
