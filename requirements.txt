@@ -3,7 +3,7 @@ PyMuPDF
 pytesseract
 Pillow
 reportlab
-torch
+torch>=2.6,<2.16
 transformers>=4.40,<5
 sentencepiece
 sacremoses
