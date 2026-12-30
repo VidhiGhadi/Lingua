@@ -2,5 +2,9 @@ streamlit
 PyMuPDF
 pytesseract
 Pillow
-argostranslate
 reportlab
+torch
+transformers>=4.40,<5
+sentencepiece
+sacremoses
+safetensors
