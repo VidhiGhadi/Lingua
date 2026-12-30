@@ -2,5 +2,5 @@ streamlit
 PyMuPDF
 pytesseract
 Pillow
-deep-translator
+argostranslate
 reportlab
