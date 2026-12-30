@@ -1,6 +1,8 @@
 import streamlit as st
 import fitz
 import pytesseract
+import time
+import random
 
 from PIL import Image
 from deep_translator import GoogleTranslator
@@ -129,13 +131,56 @@ if uploaded_file:
 
                     for chunk in chunks:
 
-                        result = translator.translate(
-                            chunk
-                        )
+    max_retries = 5
+    translated = False
 
-                        translated_text += (
-                            result or ""
-                        ) + "\n"
+    for attempt in range(max_retries):
+
+        try:
+            result = translator.translate(chunk)
+
+            translated_text += (
+                result or ""
+            ) + "\n"
+
+            translated = True
+
+            # Pause between translation requests
+            time.sleep(2)
+
+            break
+
+        except Exception as error:
+
+            error_message = str(error).lower()
+
+            if (
+                "too many requests" in error_message
+                or "429" in error_message
+                or "server error" in error_message
+            ):
+
+                wait_time = min(
+                    10 * (2 ** attempt)
+                    + random.uniform(0, 3),
+                    120
+                )
+
+                st.warning(
+                    f"Translation temporarily limited. "
+                    f"Retrying in {wait_time:.0f} seconds..."
+                )
+
+                time.sleep(wait_time)
+
+            else:
+                raise error
+
+    if not translated:
+        raise RuntimeError(
+            "Translation service is still unavailable "
+            "after multiple retries. Please try again later."
+        )
 
                 translated_pages.append(
                     translated_text
